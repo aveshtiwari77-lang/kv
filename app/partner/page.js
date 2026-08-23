@@ -71,6 +71,9 @@ export default function PartnerPage() {
   const [justSubmitted, setJustSubmitted] = useState(false);
   const [leads, setLeads] = useState([]);
   const [syncedAt, setSyncedAt] = useState(null);
+  const [editingId, setEditingId] = useState(null);
+  const [editForm, setEditForm] = useState(null);
+  const [actionError, setActionError] = useState("");
 
   useEffect(() => {
     fetch("/api/partners").then((r) => r.json()).then(setPartners).catch(() => setPartners({}));
@@ -128,6 +131,52 @@ export default function PartnerPage() {
   };
 
   const partnerName = activeCode && partners ? partners[activeCode]?.name : "";
+
+  const startEdit = (lead) => {
+    setActionError("");
+    setEditingId(lead.id);
+    setEditForm({
+      counsellorName: lead.counsellorName, studentName: lead.studentName, contact: lead.contact,
+      course: lead.course, destinationCity: lead.destinationCity, intake: lead.intake,
+      budgetRange: lead.budgetRange, propertyType: lead.propertyType, notes: lead.notes,
+    });
+  };
+  const cancelEdit = () => { setEditingId(null); setEditForm(null); setActionError(""); };
+
+  const saveEdit = async (id) => {
+    setActionError("");
+    try {
+      const res = await fetch(`/api/leads/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...editForm, partnerCode: activeCode }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Couldn't save changes.");
+      }
+      setEditingId(null);
+      setEditForm(null);
+      syncLeads(activeCode);
+    } catch (e) {
+      setActionError(e.message);
+    }
+  };
+
+  const withdrawLead = async (id) => {
+    if (!window.confirm("Withdraw this lead? This can't be undone.")) return;
+    setActionError("");
+    try {
+      const res = await fetch(`/api/leads/${id}?code=${encodeURIComponent(activeCode)}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Couldn't withdraw this lead.");
+      }
+      syncLeads(activeCode);
+    } catch (e) {
+      setActionError(e.message);
+    }
+  };
 
   if (!activeCode) {
     return (
@@ -237,28 +286,95 @@ export default function PartnerPage() {
 
       {tab === "mine" && (
         <div className="space-y-3">
+          {actionError && <div className="stub p-3 text-sm text-negative">{actionError}</div>}
           {leads.length === 0 && (
             <div className="stub p-10 text-center">
               <p className="text-sm text-inksoft">No leads submitted yet.</p>
               <p className="text-xs mt-1 text-inkfaint">Leads any counsellor submits will show up here with live status.</p>
             </div>
           )}
-          {[...leads].sort((a, b) => b.createdAt - a.createdAt).map((l) => (
-            <div key={l.id} className="stub p-5">
-              <div className="flex items-start justify-between gap-3 flex-wrap">
-                <div>
-                  <div className="font-display text-lg">{l.studentName}</div>
-                  <div className="text-sm text-inksoft mt-0.5">{l.course} · {l.destinationCity} · {l.intake}</div>
-                  <div className="text-xs text-inkfaint mt-1">Submitted by {l.counsellorName}</div>
+          {[...leads].sort((a, b) => b.createdAt - a.createdAt).map((l) => {
+            const isEditing = editingId === l.id;
+            const canModify = l.status === "New";
+            if (isEditing) {
+              return (
+                <div key={l.id} className="stub p-5 space-y-3">
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="text-xs font-medium text-inksoft">Counsellor</span>
+                      <input className={inputCls + " mt-1"} value={editForm.counsellorName} onChange={(e) => setEditForm({ ...editForm, counsellorName: e.target.value })} />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-inksoft">Student name</span>
+                      <input className={inputCls + " mt-1"} value={editForm.studentName} onChange={(e) => setEditForm({ ...editForm, studentName: e.target.value })} />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-inksoft">Contact</span>
+                      <input className={inputCls + " mt-1"} value={editForm.contact} onChange={(e) => setEditForm({ ...editForm, contact: e.target.value })} />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-inksoft">Course</span>
+                      <input className={inputCls + " mt-1"} value={editForm.course} onChange={(e) => setEditForm({ ...editForm, course: e.target.value })} />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-inksoft">Destination city</span>
+                      <input className={inputCls + " mt-1"} value={editForm.destinationCity} onChange={(e) => setEditForm({ ...editForm, destinationCity: e.target.value })} />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-inksoft">Intake</span>
+                      <input className={inputCls + " mt-1"} value={editForm.intake} onChange={(e) => setEditForm({ ...editForm, intake: e.target.value })} />
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-inksoft">Budget range</span>
+                      <select className={inputCls + " mt-1"} value={editForm.budgetRange} onChange={(e) => setEditForm({ ...editForm, budgetRange: e.target.value })}>
+                        {BUDGET_OPTIONS.map((o) => <option key={o}>{o}</option>)}
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="text-xs font-medium text-inksoft">Property preference</span>
+                      <select className={inputCls + " mt-1"} value={editForm.propertyType} onChange={(e) => setEditForm({ ...editForm, propertyType: e.target.value })}>
+                        {PROPERTY_OPTIONS.map((o) => <option key={o}>{o}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                  <label className="block">
+                    <span className="text-xs font-medium text-inksoft">Notes</span>
+                    <textarea className={inputCls + " mt-1"} rows={2} value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} />
+                  </label>
+                  <div className="flex gap-2">
+                    <button onClick={() => saveEdit(l.id)} className="rounded-lg py-2 px-4 text-sm font-semibold bg-gold text-ink hover:bg-golddeep">Save changes</button>
+                    <button onClick={cancelEdit} className="rounded-lg py-2 px-4 text-sm border border-line">Cancel</button>
+                  </div>
                 </div>
-                <span className={"text-xs font-medium px-2.5 py-1 rounded-full whitespace-nowrap " + (l.status === NOT_INTERESTED ? "bg-negativetint text-negative" : "bg-goldtint text-golddeep")}>
-                  {l.status}
-                </span>
+              );
+            }
+            return (
+              <div key={l.id} className="stub p-5">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div>
+                    <div className="font-display text-lg">{l.studentName}</div>
+                    <div className="text-sm text-inksoft mt-0.5">{l.course} · {l.destinationCity} · {l.intake}</div>
+                    <div className="text-xs text-inkfaint mt-1">Submitted by {l.counsellorName}</div>
+                  </div>
+                  <span className={"text-xs font-medium px-2.5 py-1 rounded-full whitespace-nowrap " + (l.status === NOT_INTERESTED ? "bg-negativetint text-negative" : "bg-goldtint text-golddeep")}>
+                    {l.status}
+                  </span>
+                </div>
+                <div className="mt-4"><ProgressTrack status={l.status} /></div>
+                <div className="flex items-center justify-between mt-3">
+                  <div className="text-xs text-inkfaint">Submitted {timeAgo(l.createdAt)}</div>
+                  {canModify ? (
+                    <div className="flex gap-3">
+                      <button onClick={() => startEdit(l)} className="text-xs font-medium text-golddeep">Edit</button>
+                      <button onClick={() => withdrawLead(l.id)} className="text-xs font-medium text-negative">Withdraw</button>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-inkfaint">Locked (already in progress)</div>
+                  )}
+                </div>
               </div>
-              <div className="mt-4"><ProgressTrack status={l.status} /></div>
-              <div className="text-xs mt-3 text-inkfaint">Submitted {timeAgo(l.createdAt)}</div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

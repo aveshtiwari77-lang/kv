@@ -101,6 +101,12 @@ export default function AdminPage() {
     sync(passcode);
   };
 
+  const deleteLead = async (id) => {
+    if (!window.confirm("Delete this lead permanently? This can't be undone.")) return;
+    await fetch(`/api/leads/${id}`, { method: "DELETE", headers: authHeaders });
+    sync(passcode);
+  };
+
   const exportCSV = () => {
     const headers = ["Counsellor", "Student Name", "Contact", "Course", "Destination", "Intake", "Budget", "Property", "Partner", "Referral Code", "Status", "Notes", "Submitted At"];
     const rows = leads.map((l) => [l.counsellorName, l.studentName, l.contact, l.course, l.destinationCity, l.intake, l.budgetRange, l.propertyType, l.partnerName, l.partnerCode, l.status, l.notes, new Date(l.createdAt).toISOString()]);
@@ -230,6 +236,9 @@ export default function AdminPage() {
                       <div className="flex gap-2">
                         <input className={inputCls + " flex-1"} placeholder="Internal note (not visible to partner)" value={noteDrafts[l.id] ?? l.internalNote ?? ""} onChange={(e) => setNoteDrafts({ ...noteDrafts, [l.id]: e.target.value })} />
                         <button onClick={() => updateLead(l.id, { internalNote: noteDrafts[l.id] ?? l.internalNote ?? "" })} className="px-3 rounded-lg text-sm border border-line">Save</button>
+                      </div>
+                      <div className="flex justify-end">
+                        <button onClick={() => deleteLead(l.id)} className="text-xs font-medium text-negative">Delete this lead permanently</button>
                       </div>
                     </div>
                   )}
