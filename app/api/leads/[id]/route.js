@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { getValue, setValue } from "@/lib/store";
+import { verifyPassword } from "@/lib/hash";
 
 const LEADS_KEY = "nesta:leads";
+const PARTNERS_KEY = "nesta:partners";
 
-// Fields a partner may edit themselves. Status and internal notes are
-// deliberately excluded — those are the Nesta team's side of things.
+// Fields a counsellor may edit on their own lead. Status, internal notes,
+// and the lock flag are deliberately excluded — those belong to Nesta and
+// the Partner Admin respectively.
 const PARTNER_EDITABLE_FIELDS = [
   "counsellorName", "studentName", "contact", "course",
   "destinationCity", "intake", "budgetRange", "propertyType", "notes",
@@ -13,6 +16,13 @@ const PARTNER_EDITABLE_FIELDS = [
 function isAdmin(req) {
   const passcode = req.headers.get("x-admin-passcode");
   return Boolean(process.env.ADMIN_PASSCODE) && passcode === process.env.ADMIN_PASSCODE;
+}
+
+async function isPartnerAdmin(partnerCode, password) {
+  if (!password) return false;
+  const partners = await getValue(PARTNERS_KEY, {});
+  const partner = partners[partnerCode];
+  return Boolean(partner && verifyPassword(password, partner.adminPasswordHash));
 }
 
 export async function PATCH(req, { params }) {
@@ -27,16 +37,38 @@ export async function PATCH(req, { params }) {
 
   // The Nesta team can update anything (status, internal notes, corrections).
   if (isAdmin(req)) {
-    leads[idx] = { ...lead, ...body };
+    const updated = { ...lead, ...body };
+    if (body.status && body.status !== lead.status) {
+      updated.statusHistory = [...(lead.statusHistory || []), { status: body.status, changedAt: Date.now() }];
+    }
+    leads[idx] = updated;
     await setValue(LEADS_KEY, leads);
     return NextResponse.json(leads[idx]);
   }
 
-  // Otherwise, this must be the submitting consultancy editing their own
-  // lead — verified by referral code — and only while it's still New.
+  // A Partner Admin's power here is scoped to just the lock flag — status
+  // and content stay in Nesta's and the counsellor's hands respectively.
+  if (body.action === "toggleLock") {
+    const ok = await isPartnerAdmin(lead.partnerCode, body.partnerAdminPassword);
+    if (!ok) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+    leads[idx] = { ...lead, locked: Boolean(body.locked) };
+    await setValue(LEADS_KEY, leads);
+    return NextResponse.json(leads[idx]);
+  }
+
+  // Otherwise, this must be the counsellor who submitted this exact lead —
+  // verified by referral code AND by name — editing while it's still New
+  // and not locked by their Partner Admin.
   const partnerCode = String(body.partnerCode || "").toUpperCase();
+  const requestingCounsellor = String(body.requestingCounsellor || "").trim().toLowerCase();
   if (!partnerCode || partnerCode !== lead.partnerCode) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+  if (!requestingCounsellor || requestingCounsellor !== String(lead.counsellorName || "").trim().toLowerCase()) {
+    return NextResponse.json({ error: "You can only edit leads you submitted yourself." }, { status: 403 });
+  }
+  if (lead.locked) {
+    return NextResponse.json({ error: "This lead has been locked by your Partner Admin." }, { status: 409 });
   }
   if (lead.status !== "New") {
     return NextResponse.json(
@@ -70,10 +102,18 @@ export async function DELETE(req, { params }) {
     return NextResponse.json({ deleted: true });
   }
 
-  // A partner can withdraw their own lead, only while it's still New.
+  // A counsellor can withdraw only their own lead, only while it's still
+  // New and not locked.
   const partnerCode = String(searchParams.get("code") || "").toUpperCase();
+  const requestingCounsellor = String(searchParams.get("counsellor") || "").trim().toLowerCase();
   if (!partnerCode || partnerCode !== lead.partnerCode) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
+  }
+  if (!requestingCounsellor || requestingCounsellor !== String(lead.counsellorName || "").trim().toLowerCase()) {
+    return NextResponse.json({ error: "You can only withdraw leads you submitted yourself." }, { status: 403 });
+  }
+  if (lead.locked) {
+    return NextResponse.json({ error: "This lead has been locked by your Partner Admin." }, { status: 409 });
   }
   if (lead.status !== "New") {
     return NextResponse.json(
@@ -85,4 +125,3 @@ export async function DELETE(req, { params }) {
   await setValue(LEADS_KEY, leads);
   return NextResponse.json({ deleted: true });
 }
-

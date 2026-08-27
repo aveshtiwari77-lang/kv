@@ -42,8 +42,16 @@ export async function POST(req) {
   if (!partner) {
     return NextResponse.json({ error: "Unrecognized referral code." }, { status: 404 });
   }
+  const lockedCounsellors = (partner.lockedCounsellors || []).map((n) => n.toLowerCase());
+  if (lockedCounsellors.includes(String(body.counsellorName).trim().toLowerCase())) {
+    return NextResponse.json(
+      { error: "Your Partner Admin has locked your ability to submit leads. Contact them for access." },
+      { status: 403 }
+    );
+  }
 
   const leads = await getValue(LEADS_KEY, []);
+  const now = Date.now();
   const lead = {
     id: genId(),
     partnerCode: code,
@@ -59,7 +67,9 @@ export async function POST(req) {
     notes: body.notes || "",
     internalNote: "",
     status: "New",
-    createdAt: Date.now(),
+    statusHistory: [{ status: "New", changedAt: now }],
+    comments: [],
+    createdAt: now,
   };
   leads.push(lead);
   await setValue(LEADS_KEY, leads);

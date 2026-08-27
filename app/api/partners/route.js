@@ -11,10 +11,21 @@ function genCode(name) {
 
 // Public: needed so the partner code-entry screen can validate a code
 // and show the consultancy's name. Codes are meant to be shared with the
-// consultancy they belong to, so this isn't sensitive.
+// consultancy they belong to, so this isn't sensitive — but the admin
+// password hash and full lock list stay server-side; only a boolean and
+// the locked-counsellor names (needed to grey out their submit form) go out.
 export async function GET() {
   const partners = await getValue(PARTNERS_KEY, {});
-  return NextResponse.json(partners);
+  const safe = {};
+  for (const [code, p] of Object.entries(partners)) {
+    safe[code] = {
+      name: p.name,
+      createdAt: p.createdAt,
+      hasAdminPassword: Boolean(p.adminPasswordHash),
+      lockedCounsellors: p.lockedCounsellors || [],
+    };
+  }
+  return NextResponse.json(safe);
 }
 
 // Admin-only: creating a new partner code requires the server-side passcode,
